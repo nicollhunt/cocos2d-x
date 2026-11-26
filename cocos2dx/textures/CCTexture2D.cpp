@@ -71,6 +71,9 @@ CCTexture2D::CCTexture2D()
 , m_bPVRHaveAlphaPremultiplied(true)
 , m_fResolutionScale(1.0f)
 , m_pShaderProgram(NULL)
+, m_bHasVariant(false)
+, m_bVariantActive(false)
+, m_tInactiveState()
 {
 }
 
@@ -95,6 +98,95 @@ void CCTexture2D::releaseGLTexture()
         ccGLDeleteTexture(m_uName);
         m_uName = 0;
     }
+    if (m_bHasVariant && m_tInactiveState.uName)
+    {
+        ccGLDeleteTexture(m_tInactiveState.uName);
+        m_tInactiveState.uName = 0;
+    }
+}
+
+void CCTexture2D::captureState(tVariantState &state)
+{
+    state.uName = m_uName;
+    state.uPixelsWide = m_uPixelsWide;
+    state.uPixelsHigh = m_uPixelsHigh;
+    state.fMaxS = m_fMaxS;
+    state.fMaxT = m_fMaxT;
+    state.tContentSize = m_tContentSize;
+    state.fResolutionScale = m_fResolutionScale;
+    state.ePixelFormat = m_ePixelFormat;
+    state.bHasPremultipliedAlpha = m_bHasPremultipliedAlpha;
+    state.bHasMipmaps = m_bHasMipmaps;
+}
+
+void CCTexture2D::restoreState(const tVariantState &state)
+{
+    m_uName = state.uName;
+    m_uPixelsWide = state.uPixelsWide;
+    m_uPixelsHigh = state.uPixelsHigh;
+    m_fMaxS = state.fMaxS;
+    m_fMaxT = state.fMaxT;
+    m_tContentSize = state.tContentSize;
+    m_fResolutionScale = state.fResolutionScale;
+    m_ePixelFormat = state.ePixelFormat;
+    m_bHasPremultipliedAlpha = state.bHasPremultipliedAlpha;
+    m_bHasMipmaps = state.bHasMipmaps;
+}
+
+void CCTexture2D::setVariant(CCTexture2D *pVariant)
+{
+    CCAssert(pVariant != NULL && pVariant != this, "CCTexture2D: invalid variant");
+
+    // Go back to the base copy and drop any previous variant
+    setVariantActive(false);
+    if (m_bHasVariant && m_tInactiveState.uName)
+    {
+        ccGLDeleteTexture(m_tInactiveState.uName);
+    }
+
+    pVariant->captureState(m_tInactiveState);
+    m_bHasVariant = true;
+    m_bVariantActive = false;
+
+    // The GL texture belongs to us now
+    pVariant->m_uName = 0;
+}
+
+bool CCTexture2D::hasVariant()
+{
+    return m_bHasVariant;
+}
+
+void CCTexture2D::setVariantActive(bool bActive)
+{
+    if (!m_bHasVariant || bActive == m_bVariantActive)
+    {
+        return;
+    }
+
+    tVariantState active;
+    captureState(active);
+    restoreState(m_tInactiveState);
+    m_tInactiveState = active;
+    m_bVariantActive = bActive;
+}
+
+bool CCTexture2D::isVariantActive()
+{
+    return m_bVariantActive;
+}
+
+void CCTexture2D::discardVariantAfterContextLoss()
+{
+    if (m_bHasVariant && m_bVariantActive)
+    {
+        // Put the base state back so re-initialising sizes it at scale 1
+        restoreState(m_tInactiveState);
+    }
+    m_bHasVariant = false;
+    m_bVariantActive = false;
+    m_tInactiveState = tVariantState();
+    m_fResolutionScale = 1.0f;
 }
 
 CCTexture2D::~CCTexture2D()
@@ -109,6 +201,10 @@ CCTexture2D::~CCTexture2D()
     if(m_uName)
     {
         ccGLDeleteTexture(m_uName);
+    }
+    if (m_bHasVariant && m_tInactiveState.uName)
+    {
+        ccGLDeleteTexture(m_tInactiveState.uName);
     }
 }
 
@@ -642,13 +738,28 @@ bool CCTexture2D::hasMipmaps()
     return m_bHasMipmaps;
 }
 
+// Filtering and wrap calls always target the base copy. A variant keeps the linear filtering
+// the texture cache gave it, so e.g. nearest-neighbour pixel art stays crisp whichever copy
+// was active when the game set it.
+CCTexture2D::tVariantState CCTexture2D::baseState()
+{
+    if (m_bVariantActive)
+    {
+        return m_tInactiveState;
+    }
+    tVariantState state;
+    captureState(state);
+    return state;
+}
+
 void CCTexture2D::setTexParameters(ccTexParams *texParams)
 {
-    CCAssert( (m_uPixelsWide == ccNextPOT(m_uPixelsWide) || texParams->wrapS == GL_CLAMP_TO_EDGE) &&
-        (m_uPixelsHigh == ccNextPOT(m_uPixelsHigh) || texParams->wrapT == GL_CLAMP_TO_EDGE),
+    tVariantState base = baseState();
+    CCAssert( (base.uPixelsWide == ccNextPOT(base.uPixelsWide) || texParams->wrapS == GL_CLAMP_TO_EDGE) &&
+        (base.uPixelsHigh == ccNextPOT(base.uPixelsHigh) || texParams->wrapT == GL_CLAMP_TO_EDGE),
         "GL_CLAMP_TO_EDGE should be used in NPOT dimensions");
 
-    ccGLBindTexture2D( m_uName );
+    ccGLBindTexture2D( base.uName );
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, texParams->minFilter );
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, texParams->magFilter );
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, texParams->wrapS );
@@ -661,9 +772,10 @@ void CCTexture2D::setTexParameters(ccTexParams *texParams)
 
 void CCTexture2D::setAliasTexParameters()
 {
-    ccGLBindTexture2D( m_uName );
+    tVariantState base = baseState();
+    ccGLBindTexture2D( base.uName );
 
-    if( ! m_bHasMipmaps )
+    if( ! base.bHasMipmaps )
     {
         glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST );
     }
@@ -674,16 +786,17 @@ void CCTexture2D::setAliasTexParameters()
 
     glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
 #if CC_ENABLE_CACHE_TEXTURE_DATA
-    ccTexParams texParams = {(GLuint)(m_bHasMipmaps?GL_NEAREST_MIPMAP_NEAREST:GL_NEAREST),GL_NEAREST,GL_NONE,GL_NONE};
+    ccTexParams texParams = {(GLuint)(base.bHasMipmaps?GL_NEAREST_MIPMAP_NEAREST:GL_NEAREST),GL_NEAREST,GL_NONE,GL_NONE};
     VolatileTexture::setTexParameters(this, &texParams);
 #endif
 }
 
 void CCTexture2D::setAntiAliasTexParameters()
 {
-    ccGLBindTexture2D( m_uName );
+    tVariantState base = baseState();
+    ccGLBindTexture2D( base.uName );
 
-    if( ! m_bHasMipmaps )
+    if( ! base.bHasMipmaps )
     {
         glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
     }
@@ -694,7 +807,7 @@ void CCTexture2D::setAntiAliasTexParameters()
 
     glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
 #if CC_ENABLE_CACHE_TEXTURE_DATA
-    ccTexParams texParams = {(GLuint)(m_bHasMipmaps?GL_LINEAR_MIPMAP_NEAREST:GL_LINEAR),GL_LINEAR,GL_NONE,GL_NONE};
+    ccTexParams texParams = {(GLuint)(base.bHasMipmaps?GL_LINEAR_MIPMAP_NEAREST:GL_LINEAR),GL_LINEAR,GL_NONE,GL_NONE};
     VolatileTexture::setTexParameters(this, &texParams);
 #endif
 }

@@ -275,9 +275,53 @@ private:
      CCSprite multiplies texture rects by it, so a variant is a drop-in replacement. */
     CC_PROPERTY(float, m_fResolutionScale, ResolutionScale)
 
-    /** Releases the GL texture so the texture can be re-initialised in place (e.g. by
-     CCTextureCache::reloadVariantTextures) while everything keeps its pointer to it. */
+    /** Releases the GL texture(s), including any variant copy, so the texture can be
+     re-initialised in place while everything keeps its pointer to it. */
     void releaseGLTexture();
+
+    /** Alternate-resolution copy kept on the GPU alongside the base texture (see
+     CCTextureCache::setVariantSuffix). Takes over pVariant's GL texture and size; pVariant is
+     left empty and can be released. The base copy stays active until setVariantActive(true). */
+    void setVariant(CCTexture2D *pVariant);
+    bool hasVariant();
+
+    /** Switches between the base and variant copies. Instant: both are already uploaded, and
+     sprites need no update because a variant is the same layout at N times the size.
+     setTexParameters / setAliasTexParameters / setAntiAliasTexParameters always apply to the
+     base copy, whichever is active; the variant keeps the filtering it was loaded with. */
+    void setVariantActive(bool bActive);
+    bool isVariantActive();
+
+    /** Drops the variant WITHOUT deleting its GL texture and returns to the base state at
+     scale 1, ready to be re-initialised. Only call it after the GL context was lost (the GL
+     names are already gone); on a live texture it would leak the variant's GL texture. */
+    void discardVariantAfterContextLoss();
+
+protected:
+    // Everything that differs between the base and the variant copy. A new member of this
+    // class that depends on the uploaded image belongs here too, with captureState and
+    // restoreState updated, or it will go stale when the copies are switched.
+    struct tVariantState
+    {
+        GLuint uName;
+        unsigned int uPixelsWide, uPixelsHigh;
+        GLfloat fMaxS, fMaxT;
+        CCSize tContentSize;
+        float fResolutionScale;
+        CCTexture2DPixelFormat ePixelFormat;
+        bool bHasPremultipliedAlpha, bHasMipmaps;
+    };
+    void captureState(tVariantState &state);
+    void restoreState(const tVariantState &state);
+    // The base copy's state, whichever copy is active
+    tVariantState baseState();
+
+    bool m_bHasVariant;
+    bool m_bVariantActive;
+    // Whichever copy (base or variant) isn't active
+    tVariantState m_tInactiveState;
+
+public:
 
     /** shader program used by drawAtPoint and drawInRect */
     CC_PROPERTY(CCGLProgram*, m_pShaderProgram, ShaderProgram);
