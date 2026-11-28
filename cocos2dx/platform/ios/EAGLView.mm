@@ -64,6 +64,7 @@ Copyright (C) 2008 Apple Inc. All Rights Reserved.
 #import <QuartzCore/QuartzCore.h>
 #import "CCEGLView.h"
 #import "EAGLView.h"
+#import "CCInterfaceOrientation.h"
 #import "CCES2Renderer.h"
 #import "CCDirector.h"
 #import "CCSet.h"
@@ -737,7 +738,7 @@ static EAGLView *view = 0;
     CGSize viewSize = self.frame.size;
     CGFloat tmp;
     
-    switch ([[UIApplication sharedApplication] statusBarOrientation])
+    switch (CCCurrentInterfaceOrientation(self))
     {
         case UIInterfaceOrientationPortrait:
             begin.origin.y = viewSize.height - begin.origin.y - begin.size.height;
@@ -873,7 +874,7 @@ static EAGLView *view = 0;
         dis /= 2.0f;
     }
     
-    switch ([[UIApplication sharedApplication] statusBarOrientation])
+    switch (CCCurrentInterfaceOrientation(self))
     {
         case UIInterfaceOrientationPortrait:
             self.frame = CGRectMake(originalRect_.origin.x, originalRect_.origin.y - dis, originalRect_.size.width, originalRect_.size.height);

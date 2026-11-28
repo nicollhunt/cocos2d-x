@@ -24,6 +24,7 @@
 
 #import "AccelerometerDelegateWrapper.h"
 #import <CoreMotion/CoreMotion.h>
+#import "CCInterfaceOrientation.h"
 
 @interface AccelerometerDispatcher ()
 {
@@ -69,9 +70,9 @@ static AccelerometerDispatcher* s_pAccelerometerDispatcher;
 
     if (delegate_)
     {
-        _motionQueue = [[NSOperationQueue alloc] init];
-        _motionQueue.maxConcurrentOperationCount = 1;
-        _motionQueue.name = @"com.cocos2dx.accelerometer";
+        // Deliver on the main queue, like the old UIAccelerometer: delegates
+        // touch game state, and the orientation lookup needs the main thread.
+        _motionQueue = [NSOperationQueue mainQueue];
 
         _motionManager = [[CMMotionManager alloc] init];
         if (_motionManager.accelerometerAvailable)
@@ -119,7 +120,7 @@ static AccelerometerDispatcher* s_pAccelerometerDispatcher;
     
     double tmp = acceleration_->x;
     
-    switch ([[UIApplication sharedApplication] statusBarOrientation]) 
+    switch (CCCurrentInterfaceOrientation(nil))
     {
     case UIInterfaceOrientationLandscapeRight:
         acceleration_->x = -acceleration_->y;
@@ -137,6 +138,7 @@ static AccelerometerDispatcher* s_pAccelerometerDispatcher;
         break;
             
     case UIInterfaceOrientationPortrait:
+    default:
         break;
     }
     
