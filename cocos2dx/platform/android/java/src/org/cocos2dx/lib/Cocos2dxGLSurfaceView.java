@@ -84,6 +84,11 @@ public class Cocos2dxGLSurfaceView extends GLSurfaceView {
 	}
 
 	protected void initView() {
+		// Keep the GL context (and every texture in it) alive while backgrounded, so
+		// resuming doesn't re-decode and re-upload all the art. If the device drops the
+		// context anyway, onSurfaceCreated fires and nativeInit does the full reload.
+		this.setPreserveEGLContextOnPause(true);
+
 		this.setFocusableInTouchMode(true);
 
 		Cocos2dxGLSurfaceView.mCocos2dxGLSurfaceView = this;
